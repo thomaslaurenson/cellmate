@@ -17,7 +17,6 @@ WASM_GCFLAGS := -gcflags=all=-l
 # feature, and any one of those costs more than the headroom here. Raise it
 # deliberately, in the commit that needs the room.
 WASM_MAX_BYTES ?= 1675000
-COVERPKG := ./internal/...
 WEB_DIR := dist/web
 
 ##@ BUILD
@@ -29,7 +28,8 @@ help: ## Show this help message
 
 .PHONY: build
 build: ## Build the desktop binary into dist/
-	go build -ldflags="$(LDFLAGS)" -o dist/$(BINARY) .
+	@go build -ldflags="$(LDFLAGS)" -o dist/$(BINARY) .
+	@printf '[*] built dist/%s (version %s)\n' "$(BINARY)" "$(VERSION)"
 
 .PHONY: build_wasm
 build_wasm: ## Build the browser version into dist/web/
@@ -44,14 +44,14 @@ serve_wasm: build_wasm ## Serve the browser version on http://localhost:8080
 	go run ./internal/devserve -dir $(WEB_DIR)
 
 .PHONY: snapshot
-snapshot: ## Build every release platform locally with goreleaser
-	goreleaser build --snapshot --clean
+snapshot: ## Build snapshot binaries with goreleaser, as release.yml would
+	@goreleaser build --snapshot --clean
 
 ##@ TEST
 
 .PHONY: test
-test: ## Run unit and functional tests
-	go test -race -count=1 ./...
+test: ## Run tests with the race detector
+	@go test -race -count=1 ./...
 
 # The browser half of internal/gfx is behind a js build tag, so an ordinary
 # go test never compiles it, let alone runs it. This target does both, for
@@ -65,33 +65,35 @@ test_wasm: ## Run the browser build's own tests under Node
 
 .PHONY: test_integration
 test_integration: ## Run tests that need resources CI cannot provide
-	go test -race -count=1 -tags=integration ./...
+	@go test -race -count=1 -tags=integration ./...
 
 .PHONY: test_coverage
-test_coverage: ## Report test coverage of the game logic
-	go test -race -count=1 -tags=integration -coverpkg=$(COVERPKG) -coverprofile=coverage.out ./...
-	go tool cover -func=coverage.out
-	rm coverage.out
+test_coverage: ## Run tests with a coverage report (internal/ only; cmd/ is wiring)
+	@go test -race -count=1 -tags=integration -coverpkg=./internal/... -coverprofile=coverage.out ./...
+	@go tool cover -func=coverage.out
+	@rm coverage.out
 
 ##@ LINT
 
 .PHONY: format
-format: ## Format source and group imports
-	$(GOIMPORTS) -w .
+format: ## Format all Go source and group imports
+	@$(GOIMPORTS) -w .
 
 .PHONY: check_format
 check_format: ## Fail if any file needs formatting
 	@out="$$($(GOIMPORTS) -l .)"; \
-	if [[ -n "$$out" ]]; then printf 'needs formatting:\n%s\n' "$$out" >&2; exit 1; fi
+	test -z "$$out" || { printf 'Unformatted Go files:\n%s\n' "$$out" >&2; exit 1; }
 
 .PHONY: check_mod
-check_mod: ## Fail if go.mod or go.sum is not tidy
-	go mod tidy && git diff --exit-code go.mod go.sum
+check_mod: ## Fail if go.mod/go.sum are not tidy
+	@go mod tidy
+	@git diff --exit-code -- go.mod go.sum || \
+	  { printf 'go.mod/go.sum not tidy; commit the diff\n' >&2; exit 1; }
 
 .PHONY: vet
-vet: ## Run go vet, including integration-tagged files
-	go vet ./...
-	go vet -tags=integration ./...
+vet: ## Run go vet, including the integration-tagged files
+	@go vet ./...
+	@go vet -tags=integration ./...
 
 .PHONY: check_cross
 check_cross: ## Type-check the windows, darwin and browser builds
@@ -127,8 +129,8 @@ check_embed: ## Check the embedded card drawings
 check_all: check_format check_mod vet check_cross check_embed check_wasm_size ## Run static checks
 
 .PHONY: vuln
-vuln: ## Scan for reachable vulnerabilities
-	go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+vuln: ## Scan for known vulnerabilities reachable from this code
+	@go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 
 ##@ GENERATE
 
@@ -143,7 +145,7 @@ gen_card_colours: ## Repaint the card drawings onto the card palette
 ##@ GET
 
 .PHONY: get_version
-get_version: ## Print the version a build would stamp
+get_version: ## Print the version that would be baked into the binary
 	@echo "$(VERSION)"
 
 .PHONY: get_changelog
@@ -174,4 +176,5 @@ ci: check_all test test_wasm ## Run everything CI runs
 
 .PHONY: clean
 clean: ## Remove build output and release artefacts
-	rm -rf dist/ coverage.out install.sh install.ps1 checksums.txt checksums.txt.sigstore.json
+	@rm -rf dist install.sh install.ps1 checksums.txt checksums.txt.sigstore.json coverage.out
+	@printf '[*] cleaned\n'
