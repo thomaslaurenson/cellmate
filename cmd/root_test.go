@@ -336,6 +336,7 @@ func TestDealNegativeNumberNeedsTheDashes(t *testing.T) {
 			if !errors.As(err, &ne) {
 				t.Fatalf("error = %v, want *pflag.NotExistError", err)
 			}
+			// The message is the check: the hint is text for the user, and nothing acts on it
 			hinted := strings.Contains(err.Error(), "goes after --")
 			if tc.hint == "" && hinted {
 				t.Errorf("error = %v, want no negative deal hint", err)
